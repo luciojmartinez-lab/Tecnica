@@ -823,6 +823,43 @@ label select {
   font-size: 1.08rem;
 }
 
+#distanceConfig :is(select,input,button),dialog :is(select,input,button),#trackMode {
+  border:1px solid var(--line-strong); border-radius:var(--radius); background:white; color:var(--ink);
+}
+#trackMode, #plan button.primary { background:#126abe; color:white; padding:7px 12px }
+dialog button { padding:7px 10px }
+.shoe-form input:not([type=checkbox]) { padding:9px; width:100%; min-width:0 }
+.shoe-form label:has([type=checkbox]) { display:flex; align-items:center }
+.run-row.high:has(input:first-of-type:placeholder-shown):has(input:last-of-type:placeholder-shown) small { display:none }
+.run-row:not(.high) .derived small:only-child { grid-column:2/-1; text-align:center }
+#distanceConfig summary { padding:8px 0; cursor:pointer; font-weight:700; color:#095da7 }
+#distanceConfig details { min-width:0; border-top:1px solid var(--line) }
+#distanceConfig select, .run-row input, .orientation label, .track-select select { width:100%; min-width:0; font-size:14px; padding:5px; min-height:34px }
+#distanceConfig button, #plan button { min-height:34px; padding:4px 7px; color:#075ca5; background:white; font-size:14px }
+.run-row,.run-head { display:grid; grid-template-columns:38px 1fr 1fr; gap:3px; align-items:center; text-align:center; font-size:14px; padding:4px 0 }
+.run-row { border-top:1px solid #d5dfe9 }
+.run-head:before { content:"" }
+.run-row.high,.run-head.high { grid-template-columns:38px minmax(0,1fr) 10px minmax(0,1fr) minmax(68px,1fr) }
+.high :is(input,span,small):nth-of-type(2) { grid-column:4 }
+.derived { display:contents }
+.derived small { font-size:13px; white-space:nowrap; color:#124b7d }
+.high .derived small:first-of-type, .run-row:not(.high) .derived > :first-child { grid-column:2 }
+.high .derived b { color:#075ca5 }
+.orientation,.track-select { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin:6px 0 }
+.shoe-line { display:grid; grid-template-columns:auto 1fr auto; gap:4px; align-items:center; margin-bottom:8px; overflow-wrap:anywhere }
+.shoe-line small { grid-column:2/-1 }
+.shoe-form { display:grid; gap:12px }
+#track,#plan { color:#101e31; width:min(96vw,520px); max-width:100%; max-height:96dvh; border:0; border-radius:8px; padding:14px; line-height:1.5; overflow-wrap:anywhere }
+dialog::backdrop { background:#091b36ad }
+body:has(dialog[open]) { overflow:hidden }
+#plan svg { display:block; width:100%; max-height:52dvh }
+#track { height:96dvh }
+#track select { font-size:16px; height:42px; color:#081831 }
+.track-select select:last-child { grid-column:1/-1 }
+#track .track-row { display:grid; width:100%; height:auto; gap:4px; margin:6px 0; background:white; color:#061527; border:2px solid #0b549d; padding:10px; white-space:normal; font-size:17px }
+.track-row b { font-size:26px }
+.track-row strong { color:#004b93 }
+#track small,#plan small { margin-right:6px }
 .distance-athlete-body {
   display: grid;
   gap: 10px;

@@ -7,7 +7,7 @@
   const SYNC_META_KEY = "tecnica-sync-meta-v1";
   const MAX_AUTO_BACKUPS = 5;
   const AUTO_BACKUP_WINDOW_MS = 2 * 60 * 1000;
-  const APP_VERSION = "001v34";
+  const APP_VERSION = "001v35";
   const COLORS = ["#176fc6", "#1fbf72", "#c47b19", "#8b5cf6", "#c2413f", "#0891b2", "#475569"];
 
   const DISCIPLINES = {
@@ -80,6 +80,7 @@
     migrateState();
     bindNavigation();
     bindForms();
+    setupRunups();
     registerServiceWorker();
     const today = new Date();
     $("#dateInput").value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
@@ -1039,6 +1040,7 @@
         discipline: group.disciplineId,
         notes,
         attempts,
+        calibration: group.disciplineId==="tests" ? undefined : shoeFor(profile(group.athleteId),group.disciplineId) ? clone(shoeFor(profile(group.athleteId),group.disciplineId)) : null,
         approachDistances: Object.fromEntries([...new Set(attempts.map((attempt) => attempt.approachId).filter(Boolean))]
           .map((approachId) => [approachId, clone(getConfiguredDistance(group.athleteId, group.disciplineId, approachId))])),
         createdAt: new Date().toISOString(),
@@ -1269,10 +1271,13 @@
     if (!approachId) return "-";
     const distance = session.approachDistances?.[approachId] || getConfiguredDistance(session.athleteId, session.discipline, approachId, session);
     if (session.discipline === "altura") {
-      return `${distance.horizontal == null ? "-" : fmt(distance.horizontal)} p horiz. x ${distance.vertical == null ? "-" : fmt(distance.vertical)} p vert.`;
+      const r=measurements(distance,session.calibration,true);
+      const extra=session.calibration && r.diag!=null ? " · Diag. "+r.m+" ("+session.calibration.name+")" : "";
+      return `${distance.horizontal == null ? "-" : fmt(distance.horizontal)} p horiz. x ${distance.vertical == null ? "-" : fmt(distance.vertical)} p vert.`+extra;
     }
     const meters = distance.meters ?? legacyDistanceMeters(distance.cm);
-    return `${meters == null ? "-" : fmt(meters)} m / ${distance.feet == null ? "-" : fmt(distance.feet)} pies`;
+    const calibration = session.calibration ? " · "+session.calibration.name+" ("+fixed(session.calibration.ten*10)+" cm/pie)" : "";
+    return `${meters == null ? "-" : fmt(meters)} m / ${distance.feet == null ? "-" : fmt(distance.feet)} pies`+calibration;
   }
 
   function openSessionReport(sessionIds) {
@@ -2045,6 +2050,7 @@
       state.sessions = state.sessions.filter((session) => session.athleteId !== athleteId);
     }
     delete state.settings?.approachDistances?.[athleteId];
+    delete state.settings.runups?.[athleteId];
     state.athletes = state.athletes.filter((item) => item.id !== athleteId);
     const fallbackAthlete = state.athletes[0]?.id || "";
     ["chartAthlete", "filterAthlete"].forEach((key) => {
@@ -2056,26 +2062,29 @@
   }
 
   function renderDistanceConfig() {
+    const opened = new Set([...document.querySelectorAll("#distanceConfig details[open]")].map(el=>el.closest("[data-runup]").dataset.runup+":"+el.dataset.section));
     const disciplines = Object.values(DISCIPLINES).filter((discipline) => discipline.mode === "approach");
     const expanded = new Set(state.preferences.expandedDistanceAthletes || []);
     $("#distanceConfig").innerHTML = state.athletes
       .map((athlete) => {
+        const p=profile(athlete.id);
         const isExpanded = expanded.has(athlete.id);
         return `
-          <section class="distance-athlete ${isExpanded ? "is-open" : ""}">
+          <section data-runup="${esc(athlete.id)}" class="distance-athlete ${isExpanded ? "is-open" : ""}">
             <div class="distance-athlete-header">
               <h3>${esc(athlete.name)}</h3>
               <button class="inline-plus" type="button" data-toggle-distance-athlete="${esc(athlete.id)}" aria-label="${isExpanded ? "Cerrar distancias" : "Abrir distancias"}">${isExpanded ? "Cerrar" : "+"}</button>
             </div>
             ${isExpanded ? `
               <div class="distance-athlete-body">
+                ${shoePanel(p)}
                 ${disciplines.map((discipline) => `
-                  <div class="distance-discipline">
-                    <strong>${esc(discipline.label)}</strong>
-                    <div class="distance-grid ${discipline.id === "altura" ? "height-distance-grid" : ""}">
-                      ${discipline.approaches.map((approach) => renderDistanceRow(athlete, discipline, approach)).join("")}
-                    </div>
-                  </div>
+                  <details data-section="${discipline.id}"><summary>${esc(discipline.label)}</summary>
+                    <select aria-label="Zapatillas" data-choice="${discipline.id}">${shoeOptions(p,discipline.id)}</select>
+                    ${discipline.id==="altura"?`<div class="orientation">${["leg","side"].map(k=>`<label>${k==="leg"?"Batida":"Entrada"}<select data-orientation="${k}">${options(["Izquierda","Derecha"].map(v=>[v,v]),p[k])}</select></label>`).join("")}</div>`:""}
+                    <div class="run-head ${discipline.id==="altura"?"high":""}">${discipline.id==="altura"?"<span>Horiz.</span><span>Perp.</span><span>Diagonal</span>":"<span>Pies</span><span>Metros</span>"}</div>
+                    ${discipline.approaches.map((approach) => renderDistanceRow(athlete, discipline, approach)).join("")}
+                    </details>
                 `).join("")}
               </div>
             ` : ""}
@@ -2083,28 +2092,216 @@
         `;
       })
       .join("");
+    document.querySelectorAll("#distanceConfig details").forEach(el=>el.open=opened.has(el.closest("[data-runup]").dataset.runup+":"+el.dataset.section));
+  }
+
+  const fixed = n => n == null ? "-" : n.toFixed(2).replace(".", ",");
+
+  function profile(id) {
+    return state.settings.runups?.[id] || {
+      shoes: id === "lucio" ? [{id:"warm", name:"Calentamiento", ten:2.91}] : [],
+      choices: {}, side:"Derecha", leg:"Izquierda"
+    };
+  }
+
+  function shoeFor(p, sport, chosen = p.choices[sport]) {
+    return p.shoes.find(s => s.id === chosen) || p.shoes.find(s => s.id === p.main) || p.shoes[0];
+  }
+
+  function options(items, current) {
+    return items.map(([id,name]) => `<option value="${esc(id)}" ${id === current ? "selected" : ""}>${esc(name)}</option>`).join("");
+  }
+
+  function shoeOptions(p, sport) {
+    const main = shoeFor(p);
+    return options([["",main ? "Predet. · "+main.name : "Sin calibración"], ...p.shoes.map(s=>[s.id,s.name])],p.choices[sport] || "");
+  }
+
+  function shoePanel(p) {
+    return `<details data-section="shoes"><summary>Zapatillas</summary>
+      ${p.shoes.map(s=>`<div class="shoe-line">
+        <button type="button" data-main="${esc(s.id)}" aria-label="Predeterminada" aria-pressed="${s===shoeFor(p)}">${s===shoeFor(p)?"★":"☆"}</button>
+        <strong>${esc(s.name)}</strong>
+        <button type="button" data-shoe="${esc(s.id)}">Editar</button>
+        <small>10 pies: ${fixed(s.ten)} m · 1 pie: ${fixed(s.ten*10)} cm</small>
+      </div>`).join("")}
+      <button type="button" data-shoe="">+ Añadir zapatillas</button>
+    </details>`;
+  }
+
+  function editShoe(p,id,save) {
+    const old = p.shoes.find(s=>s.id===id);
+    const dialog = $("#plan");
+    dialog.innerHTML = `<form class="shoe-form">
+      <label>Nombre<input required maxlength="45" name="title" value="${esc(old?.name)}"></label>
+      <label>10 pies (m)<input required inputmode="decimal" name="ten" value="${old?String(old.ten).replace(".",","):""}"></label>
+      <output></output>
+      <label><input type="checkbox" name="main" ${!p.shoes.length || old===shoeFor(p)?"checked":""}> Predeterminada</label>
+      <div><button type="button">Cancelar</button> <button class="primary">Guardar</button></div></form>`;
+    const form = $("form",dialog);
+    $("button",form).onclick = ()=>dialog.close();
+    const {title,ten,main} = form.elements;
+    ten.oninput = ()=>{
+      const n = parseOptional(ten.value);
+      $("output",form).textContent = n>0 ? "1 pie = "+fixed(n*10)+" cm" : "Introduce una distancia positiva";
+    };
+    ten.oninput();
+    form.onsubmit = e=>{
+      e.preventDefault();
+      const n = parseOptional(ten.value);
+      if(!title.value.trim() || !(n>0)) return alert("Revisa el nombre y la distancia.");
+      const shoe = old || {id:cryptoId()};
+      Object.assign(shoe,{name:title.value.trim(),ten:n});
+      if(!old) p.shoes.push(shoe);
+      if(main.checked) p.main=shoe.id;
+      save();
+      dialog.close();
+    };
+    dialog.showModal();
+  }
+
+  function setupRunups() {
+    $("#trackMode").onclick = ()=>showTrack($("#athleteSelect")?.value || state.athletes[0]?.id,"altura");
+    const root = $("#distanceConfig");
+    function configure(e) {
+      const t = e.target;
+      const section = t.closest("[data-runup]");
+      if(!section || (e.type==="click" ? !t.matches("button") : !t.matches("select"))) return;
+      const id = section.dataset.runup;
+      const p = clone(profile(id));
+      function save(){
+        state.settings.runups ||= {};
+        state.settings.runups[id]=p;
+        saveState();
+        renderDistanceConfig();
+      }
+      const d = t.dataset;
+      if("shoe" in d) return editShoe(p,d.shoe,save);
+      if(d.main) p.main=d.main;
+      else if(d.orientation) p[d.orientation]=t.value;
+      else if(d.choice) p.choices[d.choice]=t.value;
+      else if(d.plan) return showPlan(id,d.plan,d.step,shoeFor(p,d.plan));
+      else if(d.fill){
+        const input = $(`[data-distance-field="${d.fill}"]`,t.closest(".run-row"));
+        if(input.value.trim() || !confirm("¿Completar el campo vacío con "+d.number+"?")) return;
+        input.value=d.number;
+        input.dispatchEvent(new Event("input",{bubbles:true}));
+        return;
+      } else return;
+      save();
+    }
+    root.addEventListener("click",configure);
+    root.addEventListener("change",configure);
+  }
+
+  function measurements(d,shoe,height) {
+    const unit = shoe?.ten/10;
+    if(height){
+      const h=d.horizontal, v=d.vertical;
+      const diag=h!=null && v!=null ? Math.hypot(h,v) : null;
+      const meters = n=>unit && n!=null ? fixed(n*unit)+" m" : "–";
+      return {diag,h:meters(h),v:meters(v),m:meters(diag)};
+    }
+    return {meters:unit && d.feet!=null ? d.feet*unit : null,feet:unit && d.meters!=null ? d.meters/unit : null};
+  }
+
+  function results(d,shoe,height,readonly=false) {
+    const r=measurements(d,shoe,height);
+    if(height) return `<b>${fixed(r.diag)} p</b><small>${r.h}</small><small>${r.v}</small><small>${r.m}</small>`;
+    function conversion(key,label){
+      if(r[key]==null) return "";
+      const value=fixed(r[key]);
+      return !readonly && d[key]==null ? `<button type="button" data-fill="${key}" data-number="${value}">+ ${value} ${label}</button>` : `<small>≈ ${value} ${label}</small>`;
+    }
+    return [conversion("feet","p"),conversion("meters","m")].filter(Boolean).join(" ");
   }
 
   function renderDistanceRow(athlete, discipline, approach) {
-    const distance = getConfiguredDistance(athlete.id, discipline.id, approach.id);
-    if (discipline.id === "altura") {
-      return `
-        <label class="distance-row height-distance-row">
-          <span>${esc(approach.short)}</span>
-          <input data-distance-field="horizontal" data-athlete="${esc(athlete.id)}" data-discipline="${discipline.id}" data-approach="${approach.id}" inputmode="decimal" value="${distance.horizontal == null ? "" : fmt(distance.horizontal)}" placeholder="horiz.">
-          <span class="distance-cross">x</span>
-          <input data-distance-field="vertical" data-athlete="${esc(athlete.id)}" data-discipline="${discipline.id}" data-approach="${approach.id}" inputmode="decimal" value="${distance.vertical == null ? "" : fmt(distance.vertical)}" placeholder="vert.">
-        </label>
-      `;
+    const id=athlete.id, sport=discipline.id, step=approach.id;
+    const d=getConfiguredDistance(id,sport,step);
+    const height=sport==="altura";
+    function field(key,label){
+      return `<input data-distance-field="${key}" data-athlete="${esc(id)}" data-discipline="${sport}" data-approach="${step}" inputmode="decimal" aria-label="${approach.short} ${label}" placeholder="${label}" value="${d[key]==null?"":fmt(d[key])}">`;
     }
-    return `
-      <label class="distance-row">
-        <span>${esc(approach.short)}</span>
-        <input data-distance-field="feet" data-athlete="${esc(athlete.id)}" data-discipline="${discipline.id}" data-approach="${approach.id}" inputmode="decimal" value="${distance.feet == null ? "" : fmt(distance.feet)}" placeholder="pies">
-        <input data-distance-field="meters" data-athlete="${esc(athlete.id)}" data-discipline="${discipline.id}" data-approach="${approach.id}" inputmode="decimal" value="${distance.meters == null ? "" : fmt(distance.meters)}" placeholder="m">
-      </label>
-    `;
+    return `<div class="run-row ${height?"high":""}">
+      <button type="button" data-plan="${sport}" data-step="${step}">${approach.short}</button>
+      ${height?field("horizontal","Horiz.")+"<span>×</span>"+field("vertical","Perp."):field("feet","pies")+field("meters","m")}
+      <div class="derived">${results(d,shoeFor(profile(id),sport),height)}</div>
+    </div>`;
   }
+
+  function showTrack(id,sport,choice) {
+    if(!id) return;
+    const dialog=$("#track"), p=profile(id), shoe=shoeFor(p,sport,choice);
+    const height=sport==="altura";
+    const rows=DISCIPLINES[sport].approaches.map(a=>{
+      const d=getConfiguredDistance(id,sport,a.id);
+      if((height?[d.horizontal,d.vertical]:[d.feet,d.meters]).every(n=>n==null)) return "";
+      const r=measurements(d,shoe,height);
+      const value=(key,unit)=>d[key]!=null ? fixed(d[key])+unit : "–";
+      return `<button class="track-row" data-step="${a.id}">
+        <strong>${a.label} ›</strong>
+        ${height?`<b>${value("horizontal"," p")} × ${value("vertical"," p")}</b>
+          <span>${r.h} × ${r.v}</span><strong>Diagonal: ${fixed(r.diag)} p · ${r.m}</strong>`
+        :`<b>${value("feet"," p")} / ${value("meters"," m")}</b>
+          <span>${results(d,shoe,false,true)}</span>`}
+      </button>`;
+    }).join("");
+    dialog.innerHTML=`<div class="distance-athlete-header"><h2>Modo pista</h2><button>Salir</button></div>
+      <div class="track-select"><select aria-label="Atleta">${options(state.athletes.map(a=>[a.id,a.name]),id)}</select>
+      <select aria-label="Especialidad">${options(Object.values(DISCIPLINES).filter(d=>d.approaches).map(d=>[d.id,d.label]),sport)}</select>
+      <select aria-label="Zapatillas">${options(p.shoes.map(s=>[s.id,s.name+" · "+fixed(s.ten*10)+" cm"]),shoe?.id)||"<option>Sin calibración</option>"}</select></div>
+      <p>Solo lectura${height?" · Horizontal × perpendicular":""}</p>${rows||"Sin salidas registradas"}`;
+    const [ath,disc,sh]=dialog.querySelectorAll("select");
+    ath.onchange=()=>showTrack(ath.value,sport);
+    disc.onchange=()=>showTrack(id,disc.value);
+    sh.onchange=()=>showTrack(id,sport,sh.value);
+    $("button",dialog).onclick=()=>dialog.close();
+    dialog.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>showPlan(id,sport,b.dataset.step,shoe));
+    if(!dialog.open) dialog.showModal();
+  }
+
+  function showPlan(id,sport,step,shoe) {
+    const dialog=$("#plan"), p=profile(id), d=getConfiguredDistance(id,sport,step);
+    const high=sport==="altura", r=measurements(d,shoe,high);
+    const a=DISCIPLINES[sport].approaches.find(a=>a.id===step);
+    let drawing, caption;
+    if(high){
+      const scale=Math.min(106/Math.max(1,d.horizontal),270/Math.max(1,d.vertical));
+      const x=167+d.horizontal*scale, y=80+d.vertical*scale;
+      const left=p.side==="Izquierda";
+      drawing=d.horizontal==null||d.vertical==null?"":`<svg viewBox="0 0 320 400" role="img" aria-label="Salida desde la ${left?"izquierda":"derecha"}">
+        <g transform="${left?"translate(320 0) scale(-1 1)":""}">
+          <rect x="14" y="8" width="157" height="66" rx="5" fill="#c6def9"/>
+          <path d="M18 80H167" stroke="#14253a" stroke-width="4"/>
+          <path d="M167 80H${x}V${y}" stroke="#0869ba" stroke-width="2" fill="none"/>
+          <path d="M167 80L${x} ${y}" stroke="#ce6200" stroke-width="3" stroke-dasharray="6 4"/>
+          <path d="M${x} ${y} V${80+(y-80)*.44} Q${x} 125 137 95" stroke="#007749" fill="none" stroke-width="4"/>
+          <circle cx="18" cy="80" r="5"/><circle cx="167" cy="80" r="5"/>
+          <circle cx="${x}" cy="${y}" r="7" fill="#bd1828"/>
+        </g>
+        <g font-size="13" text-anchor="middle" font-weight="bold">
+          <text x="${left?228:92}" y="40">Colchoneta</text><text x="${left?228:92}" y="68">Listón</text>
+          <text x="${left?95:225}" y="65" fill="#0869ba">${fmt(d.horizontal)} p</text>
+          <text transform="translate(${left?18:302} ${(80+y)/2}) rotate(-90)" fill="#0869ba">${fmt(d.vertical)} p</text>
+          <text x="${left?320-x:x}" y="${y+24}" fill="#bd1828">Salida</text>
+          <text x="${left?230:90}" y="212" fill="#a84900">Diagonal</text>
+          <text x="${left?230:90}" y="232" fill="#a84900">${fixed(r.diag)} p</text>
+        </g></svg>`;
+      caption=`Batida: ${p.leg} · Entrada: ${p.side}<br>Talón en el poste ${left?"izquierdo":"derecho"}, hacia fuera.<br>
+        Horizontal: ${fixed(d.horizontal)} p · ${r.h}<br>Perpendicular: ${fixed(d.vertical)} p · ${r.v}<br>
+        <b>Diagonal: ${fixed(r.diag)} p · ${r.m}</b><br><small>Trayectoria orientativa en verde</small>`;
+    } else {
+      drawing='<svg viewBox="0 0 300 180"><path stroke="#dce8f5" stroke-width="60" d="M150 30V155"/><path stroke="#106bb7" stroke-width="4" d="M110 30H190M150 30V155"/><circle cx="150" cy="155" r="7" fill="#bd1828"/><text x="12" y="35">Tabla</text><text x="12" y="160">Salida</text></svg>';
+      caption=`${fixed(d.feet)} pies / ${fixed(d.meters)} m<br>${results(d,shoe,false,true)}`;
+    }
+    dialog.innerHTML=`<div class="distance-athlete-header"><strong>${esc(state.athletes.find(a=>a.id===id).name)} · ${DISCIPLINES[sport].label} · ${a.short}</strong><button>Cerrar</button></div>
+      ${drawing||"Medidas incompletas"}<div>${esc(shoe?.name||"Sin calibración")}<br>${caption}</div>`;
+    $("button",dialog).onclick=()=>dialog.close();
+    dialog.showModal();
+  }
+
+
 
   function toggleDistanceAthlete(athleteId) {
     state.preferences.expandedDistanceAthletes = state.preferences.expandedDistanceAthletes || [];
@@ -2132,6 +2329,7 @@
       distance.cm = null;
     }
     state.settings.approachDistances[athleteId][disciplineId][approachId] = distance;
+    $(".derived",input.closest(".run-row")).innerHTML=results(distance,shoeFor(profile(athleteId),disciplineId),disciplineId==="altura");
     saveState();
   }
 
