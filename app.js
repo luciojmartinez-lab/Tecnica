@@ -7,7 +7,7 @@
   const SYNC_META_KEY = "tecnica-sync-meta-v1";
   const MAX_AUTO_BACKUPS = 5;
   const AUTO_BACKUP_WINDOW_MS = 2 * 60 * 1000;
-  const APP_VERSION = "001v35";
+  const APP_VERSION = "001v36";
   const COLORS = ["#176fc6", "#1fbf72", "#c47b19", "#8b5cf6", "#c2413f", "#0891b2", "#475569"];
 
   const DISCIPLINES = {
@@ -2129,7 +2129,7 @@
     </details>`;
   }
 
-  function editShoe(p,id,save) {
+  function editShoe(p,id,save,athleteId) {
     const old = p.shoes.find(s=>s.id===id);
     const dialog = $("#plan");
     dialog.innerHTML = `<form class="shoe-form">
@@ -2137,9 +2137,25 @@
       <label>10 pies (m)<input required inputmode="decimal" name="ten" value="${old?String(old.ten).replace(".",","):""}"></label>
       <output></output>
       <label><input type="checkbox" name="main" ${!p.shoes.length || old===shoeFor(p)?"checked":""}> Predeterminada</label>
-      <div><button type="button">Cancelar</button> <button class="primary">Guardar</button></div></form>`;
+      <div><button type="button">Cancelar</button> <button class="primary">Guardar</button></div>
+      ${old ? '<button type="button" class="delete-shoe">Eliminar zapatilla</button>' : ""}
+    </form>`;
     const form = $("form",dialog);
     $("button",form).onclick = ()=>dialog.close();
+    if (old) $(".delete-shoe",form).onclick = () => {
+      const athlete = state.athletes.find(a => a.id === athleteId);
+      const remaining = p.shoes.filter(s => s.id !== id);
+      const next = remaining.find(s => s.id === p.main) || remaining[0];
+      const notice = next ? `Predeterminada: ${next.name}.` : "El atleta quedará sin calibración.";
+      if (!confirm(`¿Eliminar «${old.name}» de ${athlete.name}?\n${notice}\nSe conservan las distancias y las jornadas anteriores.`)) return;
+      p.shoes = remaining;
+      p.main = next?.id || "";
+      for (const sport of Object.keys(p.choices)) {
+        if (p.choices[sport] === id) delete p.choices[sport];
+      }
+      save();
+      dialog.close();
+    };
     const {title,ten,main} = form.elements;
     ten.oninput = ()=>{
       const n = parseOptional(ten.value);
@@ -2176,7 +2192,7 @@
         renderDistanceConfig();
       }
       const d = t.dataset;
-      if("shoe" in d) return editShoe(p,d.shoe,save);
+      if("shoe" in d) return editShoe(p,d.shoe,save,id);
       if(d.main) p.main=d.main;
       else if(d.orientation) p[d.orientation]=t.value;
       else if(d.choice) p.choices[d.choice]=t.value;

@@ -1,10 +1,10 @@
-const CACHE_NAME = "tecnica-001v35";
+const CACHE_NAME = "tecnica-001v36";
 const ASSETS = [
   "./",
   "index.html",
-  "styles.css?v=001v35",
-  "app.js?v=001v35",
-  "seed-data.js?v=001v35",
+  "styles.css?v=001v36",
+  "app.js?v=001v36",
+  "seed-data.js?v=001v36",
   "vendor/jspdf.umd.min.js",
   "vendor/pdf.mjs",
   "vendor/pdf.worker.mjs",
